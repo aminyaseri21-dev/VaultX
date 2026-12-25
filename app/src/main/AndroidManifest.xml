@@ -4,11 +4,10 @@
 
     <application
         android:allowBackup="false"
-        android:fullBackupContent="false"
+        android:icon="@drawable/ic_vaultx"
         android:label="VaultX"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:supportsRtl="true">
-        android:icon="@drawable/ic_vaultx"
 
         <activity
             android:name=".MainActivity"
