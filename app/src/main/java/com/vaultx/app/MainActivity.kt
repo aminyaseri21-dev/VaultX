@@ -1,3 +1,4 @@
+
 package com.vaultx.app
 
 import android.content.ClipData
@@ -20,11 +21,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.LayoutDirection
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.SecureRandom
@@ -174,233 +177,300 @@ fun VaultXApp() {
     var editing by remember { mutableStateOf<VaultEntry?>(null) }
     var visiblePasswords by remember { mutableStateOf(setOf<Long>()) }
 
-    MaterialTheme(
-        colorScheme = darkColorScheme(
+    val preferences = remember {
+        context.getSharedPreferences("vaultx_preferences", Context.MODE_PRIVATE)
+    }
+
+    var isDarkTheme by remember {
+        mutableStateOf(preferences.getBoolean("dark_theme", true))
+    }
+
+    val appColors = if (isDarkTheme) {
+        darkColorScheme(
             primary = Mint,
             background = Background,
             surface = SurfaceDark,
-            onSurface = Color.White
+            onSurface = Color.White,
+            onSurfaceVariant = Muted
         )
+    } else {
+        lightColorScheme(
+            primary = Color(0xFF168A70),
+            background = Color(0xFFF3F6FA),
+            surface = Color.White,
+            onSurface = Color(0xFF172033),
+            onSurfaceVariant = Color(0xFF64748B)
+        )
+    }
+
+    CompositionLocalProvider(
+        LocalLayoutDirection provides LayoutDirection.Rtl
     ) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = Background
-        ) {
+        MaterialTheme(colorScheme = appColors) {
 
-            if (!unlocked) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.background
+            ) {
 
-                LockScreen(
-                    exists = vault.exists(),
-                    error = error,
-                    onUnlock = { password ->
+                if (!unlocked) {
 
-                        try {
-                            val loaded = if (vault.exists()) {
-                                vault.load(password.toCharArray())
-                            } else {
-                                vault.save(password.toCharArray(), emptyList())
-                                emptyList()
-                            }
-
-                            masterPassword = password
-                            entries = loaded
-                            unlocked = true
-                            error = ""
-
-                        } catch (e: Exception) {
-                            error = "رمز اصلی اشتباه است."
-                        }
-                    }
-                )
-
-            } else {
-
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .padding(20.dp)
-                ) {
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                "VaultX",
-                                fontSize = 30.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.White
-                            )
-
-                            Text(
-                                "گاوصندوق دیجیتال شما",
-                                color = Muted,
-                                fontSize = 12.sp
-                            )
-                        }
-
-                        IconButton(onClick = {
-                            masterPassword = ""
-                            entries = emptyList()
-                            unlocked = false
-                        }) {
-                            Icon(
-                                Icons.Default.Lock,
-                                null,
-                                tint = Mint
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(22.dp))
-
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(
-                                SurfaceDark,
-                                RoundedCornerShape(18.dp)
-                            )
-                            .padding(18.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-
-                        Column(Modifier.weight(1f)) {
-                            Text("تعداد حساب‌ها", color = Muted)
-                            Text(
-                                "${entries.size}",
-                                fontSize = 30.sp,
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-
-                        Icon(
-                            Icons.Default.Shield,
-                            null,
-                            tint = Mint,
-                            modifier = Modifier.size(42.dp)
-                        )
-                    }
-
-                    Spacer(Modifier.height(18.dp))
-
-                    OutlinedTextField(
-                        value = search,
-                        onValueChange = { search = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text("جست‌وجوی رمزها...") },
-                        leadingIcon = {
-                            Icon(Icons.Default.Search, null)
+                    LockScreen(
+                        exists = vault.exists(),
+                        error = error,
+                        isDarkTheme = isDarkTheme,
+                        onToggleTheme = {
+                            isDarkTheme = !isDarkTheme
+                            preferences.edit()
+                                .putBoolean("dark_theme", isDarkTheme)
+                                .apply()
                         },
-                        singleLine = true,
-                        shape = RoundedCornerShape(15.dp)
+                        onUnlock = { password ->
+
+                            try {
+                                val loaded = if (vault.exists()) {
+                                    vault.load(password.toCharArray())
+                                } else {
+                                    vault.save(password.toCharArray(), emptyList())
+                                    emptyList()
+                                }
+
+                                masterPassword = password
+                                entries = loaded
+                                unlocked = true
+                                error = ""
+
+                            } catch (e: Exception) {
+                                error = "رمز اصلی اشتباه است."
+                            }
+                        }
                     )
 
-                    Spacer(Modifier.height(15.dp))
+                } else {
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(20.dp)
+                    ) {
 
-                        Text(
-                            "حساب‌های من",
-                            color = Color.White,
-                            fontSize = 19.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.weight(1f)
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
 
-                        Button(onClick = {
-                            editing = null
-                            showEditor = true
-                        }) {
-                            Icon(Icons.Default.Add, null)
-                            Text(" افزودن")
-                        }
-                    }
-
-                    Spacer(Modifier.height(12.dp))
-
-                    val filtered = entries.filter {
-                        it.title.contains(search, true) ||
-                        it.username.contains(search, true) ||
-                        it.website.contains(search, true)
-                    }
-
-                    if (filtered.isEmpty()) {
-
-                        Box(
-                            Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(
-                                    Icons.Default.Key,
-                                    null,
-                                    tint = Muted,
-                                    modifier = Modifier.size(50.dp)
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "VaultX",
+                                    fontSize = 30.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
-
-                                Spacer(Modifier.height(12.dp))
 
                                 Text(
-                                    "هنوز حسابی ذخیره نکرده‌ای",
-                                    color = Muted
+                                    "گاوصندوق دیجیتال شما",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 12.sp
+                                )
+                            }
+
+                            IconButton(onClick = {
+                                isDarkTheme = !isDarkTheme
+                                preferences.edit()
+                                    .putBoolean("dark_theme", isDarkTheme)
+                                    .apply()
+                            }) {
+                                Icon(
+                                    if (isDarkTheme) Icons.Default.LightMode
+                                    else Icons.Default.DarkMode,
+                                    contentDescription = "تغییر تم",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+
+                            IconButton(onClick = {
+                                masterPassword = ""
+                                entries = emptyList()
+                                unlocked = false
+                            }) {
+                                Icon(
+                                    Icons.Default.Lock,
+                                    null,
+                                    tint = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }
 
-                    } else {
+                        Spacer(Modifier.height(22.dp))
 
-                        LazyColumn(
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                            contentPadding = PaddingValues(bottom = 25.dp)
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    MaterialTheme.colorScheme.surface,
+                                    RoundedCornerShape(18.dp)
+                                )
+                                .padding(18.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
 
-                            items(filtered, key = { it.id }) { entry ->
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "تعداد حساب‌ها",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
 
-                                EntryCard(
-                                    entry = entry,
-                                    revealed = entry.id in visiblePasswords,
-                                    onReveal = {
-                                        visiblePasswords =
-                                            if (entry.id in visiblePasswords)
-                                                visiblePasswords - entry.id
-                                            else
-                                                visiblePasswords + entry.id
-                                    },
-                                    onCopy = { copyToClipboard(context, it) },
-                                    onEdit = {
-                                        editing = entry
-                                        showEditor = true
-                                    },
-                                    onDelete = {
-                                        entries = entries.filterNot { it.id == entry.id }
-                                        vault.save(masterPassword.toCharArray(), entries)
-                                    }
+                                Text(
+                                    "${entries.size}",
+                                    fontSize = 30.sp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
+
+                            Icon(
+                                Icons.Default.Shield,
+                                null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(42.dp)
+                            )
                         }
-                    }
-                }
 
-                if (showEditor) {
+                        Spacer(Modifier.height(18.dp))
 
-                    EntryEditor(
-                        existing = editing,
-                        onDismiss = { showEditor = false },
-                        onSave = { entry ->
+                        OutlinedTextField(
+                            value = search,
+                            onValueChange = { search = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            placeholder = {
+                                Text(
+                                    "جست‌وجوی رمزها...",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    fontSize = 14.sp
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Default.Search, null)
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(15.dp)
+                        )
 
-                            entries = if (editing == null) {
-                                entries + entry
-                            } else {
-                                entries.map {
-                                    if (it.id == entry.id) entry else it
+                        Spacer(Modifier.height(15.dp))
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+
+                            Text(
+                                "حساب‌های من",
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f)
+                            )
+
+                            Button(onClick = {
+                                editing = null
+                                showEditor = true
+                            }) {
+                                Icon(Icons.Default.Add, null)
+                                Text(" افزودن")
+                            }
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+
+                        val filtered = entries.filter {
+                            it.title.contains(search, true) ||
+                            it.username.contains(search, true) ||
+                            it.website.contains(search, true)
+                        }
+
+                        if (filtered.isEmpty()) {
+
+                            Box(
+                                Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Icon(
+                                        Icons.Default.Key,
+                                        null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(50.dp)
+                                    )
+
+                                    Spacer(Modifier.height(12.dp))
+
+                                    Text(
+                                        "هنوز حسابی ذخیره نکرده‌ای",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
 
-                            vault.save(masterPassword.toCharArray(), entries)
-                            showEditor = false
+                        } else {
+
+                            LazyColumn(
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                contentPadding = PaddingValues(bottom = 25.dp)
+                            ) {
+
+                                items(filtered, key = { it.id }) { entry ->
+
+                                    EntryCard(
+                                        entry = entry,
+                                        revealed = entry.id in visiblePasswords,
+                                        onReveal = {
+                                            visiblePasswords =
+                                                if (entry.id in visiblePasswords)
+                                                    visiblePasswords - entry.id
+                                                else
+                                                    visiblePasswords + entry.id
+                                        },
+                                        onCopy = { copyToClipboard(context, it) },
+                                        onEdit = {
+                                            editing = entry
+                                            showEditor = true
+                                        },
+                                        onDelete = {
+                                            entries = entries.filterNot {
+                                                it.id == entry.id
+                                            }
+                                            vault.save(
+                                                masterPassword.toCharArray(),
+                                                entries
+                                            )
+                                        }
+                                    )
+                                }
+                            }
                         }
-                    )
+                    }
+
+                    if (showEditor) {
+
+                        EntryEditor(
+                            existing = editing,
+                            onDismiss = { showEditor = false },
+                            onSave = { entry ->
+
+                                entries = if (editing == null) {
+                                    entries + entry
+                                } else {
+                                    entries.map {
+                                        if (it.id == entry.id) entry else it
+                                    }
+                                }
+
+                                vault.save(
+                                    masterPassword.toCharArray(),
+                                    entries
+                                )
+
+                                showEditor = false
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -411,120 +481,157 @@ fun VaultXApp() {
 fun LockScreen(
     exists: Boolean,
     error: String,
+    isDarkTheme: Boolean,
+    onToggleTheme: () -> Unit,
     onUnlock: (String) -> Unit
 ) {
 
     var password by remember { mutableStateOf("") }
     var confirmation by remember { mutableStateOf("") }
     var visible by remember { mutableStateOf(false) }
+    var visibleConfirmation by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf("") }
 
-    Column(
+    Box(
         Modifier
             .fillMaxSize()
-            .padding(28.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
+            .padding(28.dp)
     ) {
 
-        Icon(
-            Icons.Default.Shield,
-            null,
-            tint = Mint,
-            modifier = Modifier.size(85.dp)
-        )
+        IconButton(
+            onClick = onToggleTheme,
+            modifier = Modifier.align(Alignment.TopEnd)
+        ) {
+            Icon(
+                if (isDarkTheme) Icons.Default.LightMode
+                else Icons.Default.DarkMode,
+                contentDescription = "تغییر تم",
+                tint = MaterialTheme.colorScheme.primary
+            )
+        }
 
-        Spacer(Modifier.height(18.dp))
+        Column(
+            Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
 
-        Text(
-            "VaultX",
-            fontSize = 34.sp,
-            fontWeight = FontWeight.ExtraBold,
-            color = Color.White
-        )
+            Icon(
+                Icons.Default.Shield,
+                null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(85.dp)
+            )
 
-        Text(
-            if (exists) "رمز اصلی را وارد کن"
-            else "یک رمز اصلی قدرتمند بساز",
-            color = Muted
-        )
+            Spacer(Modifier.height(18.dp))
 
-        Spacer(Modifier.height(25.dp))
+            Text(
+                "VaultX",
+                fontSize = 34.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
 
-        OutlinedTextField(
-            value = password,
-            onValueChange = {
-                password = it
-                localError = ""
-            },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("رمز اصلی") },
-            singleLine = true,
-            visualTransformation =
-                if (visible) VisualTransformation.None
-                else PasswordVisualTransformation(),
-            trailingIcon = {
-                IconButton(onClick = { visible = !visible }) {
-                    Icon(
-                        if (visible) Icons.Default.VisibilityOff
-                        else Icons.Default.Visibility,
-                        null
-                    )
-                }
-            }
-        )
+            Text(
+                if (exists) "رمز اصلی را وارد کن"
+                else "یک رمز اصلی قدرتمند بساز",
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
-        if (!exists) {
-
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(25.dp))
 
             OutlinedTextField(
-                value = confirmation,
-                onValueChange = { confirmation = it },
+                value = password,
+                onValueChange = {
+                    password = it
+                    localError = ""
+                },
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("تکرار رمز اصلی") },
+                label = { Text("رمز اصلی") },
                 singleLine = true,
-                visualTransformation = PasswordVisualTransformation()
-            )
-        }
-
-        if (error.isNotBlank() || localError.isNotBlank()) {
-            Text(
-                error.ifBlank { localError },
-                color = Color(0xFFFF7777),
-                fontSize = 12.sp
-            )
-        }
-
-        Spacer(Modifier.height(20.dp))
-
-        Button(
-            onClick = {
-                when {
-                    password.length < 10 ->
-                        localError = "حداقل ۱۰ کاراکتر وارد کن."
-
-                    !exists && password != confirmation ->
-                        localError = "رمزها یکسان نیستند."
-
-                    else -> onUnlock(password)
+                visualTransformation =
+                    if (visible) VisualTransformation.None
+                    else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { visible = !visible }) {
+                        Icon(
+                            if (visible) Icons.Default.VisibilityOff
+                            else Icons.Default.Visibility,
+                            contentDescription = "نمایش یا مخفی کردن رمز"
+                        )
+                    }
                 }
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(54.dp),
-            shape = RoundedCornerShape(15.dp)
-        ) {
-            Text(if (exists) "ورود به VaultX" else "ساخت گاوصندوق")
+            )
+
+            if (!exists) {
+
+                Spacer(Modifier.height(12.dp))
+
+                OutlinedTextField(
+                    value = confirmation,
+                    onValueChange = { confirmation = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("تکرار رمز اصلی") },
+                    singleLine = true,
+                    visualTransformation =
+                        if (visibleConfirmation) VisualTransformation.None
+                        else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = {
+                            visibleConfirmation = !visibleConfirmation
+                        }) {
+                            Icon(
+                                if (visibleConfirmation) Icons.Default.VisibilityOff
+                                else Icons.Default.Visibility,
+                                contentDescription = "نمایش یا مخفی کردن تکرار رمز"
+                            )
+                        }
+                    }
+                )
+            }
+
+            if (error.isNotBlank() || localError.isNotBlank()) {
+                Text(
+                    error.ifBlank { localError },
+                    color = Color(0xFFFF7777),
+                    fontSize = 12.sp
+                )
+            }
+
+            Spacer(Modifier.height(20.dp))
+
+            Button(
+                onClick = {
+                    when {
+                        password.length < 10 ->
+                            localError = "حداقل ۱۰ کاراکتر وارد کن."
+
+                        !exists && password != confirmation ->
+                            localError = "رمزها یکسان نیستند."
+
+                        else -> onUnlock(password)
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp),
+                shape = RoundedCornerShape(15.dp)
+            ) {
+                Text(if (exists) "ورود به VaultX" else "ساخت گاوصندوق")
+            }
+
+            Spacer(Modifier.height(15.dp))
+
+            Text(
+                "اطلاعات رمزگذاری‌شده روی دستگاه ذخیره می‌شوند.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 10.sp,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
         }
-
-        Spacer(Modifier.height(15.dp))
-
-        Text(
-            "اطلاعات رمزگذاری‌شده روی دستگاه ذخیره می‌شوند.",
-            color = Muted,
-            fontSize = 11.sp
-        )
     }
 }
 
@@ -543,7 +650,10 @@ fun EntryCard(
     Column(
         Modifier
             .fillMaxWidth()
-            .background(SurfaceDark, RoundedCornerShape(18.dp))
+            .background(
+                MaterialTheme.colorScheme.surface,
+                RoundedCornerShape(18.dp)
+            )
             .padding(16.dp)
     ) {
 
@@ -552,7 +662,7 @@ fun EntryCard(
             Icon(
                 Icons.Default.Language,
                 null,
-                tint = Mint,
+                tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(32.dp)
             )
 
@@ -561,25 +671,41 @@ fun EntryCard(
             Column(Modifier.weight(1f)) {
                 Text(
                     entry.title,
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.Bold
                 )
-                Text(entry.website, color = Muted, fontSize = 12.sp)
+
+                Text(
+                    entry.website,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.sp
+                )
             }
 
             Box {
                 IconButton(onClick = { menu = true }) {
-                    Icon(Icons.Default.MoreVert, null, tint = Muted)
+                    Icon(
+                        Icons.Default.MoreVert,
+                        null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
 
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem(
                         text = { Text("ویرایش") },
-                        onClick = { menu = false; onEdit() }
+                        onClick = {
+                            menu = false
+                            onEdit()
+                        }
                     )
+
                     DropdownMenuItem(
                         text = { Text("حذف") },
-                        onClick = { menu = false; onDelete() }
+                        onClick = {
+                            menu = false
+                            onDelete()
+                        }
                     )
                 }
             }
@@ -587,26 +713,38 @@ fun EntryCard(
 
         Spacer(Modifier.height(12.dp))
 
-        Text("نام کاربری", color = Muted, fontSize = 11.sp)
+        Text(
+            "نام کاربری",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 11.sp
+        )
 
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 entry.username,
-                color = Color.White,
+                color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f)
             )
 
             IconButton(onClick = { onCopy(entry.username) }) {
-                Icon(Icons.Default.ContentCopy, null, tint = Muted)
+                Icon(
+                    Icons.Default.ContentCopy,
+                    null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 
-        Text("رمز عبور", color = Muted, fontSize = 11.sp)
+        Text(
+            "رمز عبور",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 11.sp
+        )
 
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 if (revealed) entry.password else "••••••••••••",
-                color = Color.White,
+                color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f)
             )
 
@@ -615,12 +753,16 @@ fun EntryCard(
                     if (revealed) Icons.Default.VisibilityOff
                     else Icons.Default.Visibility,
                     null,
-                    tint = Muted
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
             IconButton(onClick = { onCopy(entry.password) }) {
-                Icon(Icons.Default.ContentCopy, null, tint = Mint)
+                Icon(
+                    Icons.Default.ContentCopy,
+                    null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
             }
         }
     }
@@ -673,7 +815,11 @@ fun EntryEditor(
                         else PasswordVisualTransformation(),
                     trailingIcon = {
                         IconButton(onClick = { visible = !visible }) {
-                            Icon(Icons.Default.Visibility, null)
+                            Icon(
+                                if (visible) Icons.Default.VisibilityOff
+                                else Icons.Default.Visibility,
+                                contentDescription = "نمایش یا مخفی کردن رمز"
+                            )
                         }
                     }
                 )
@@ -719,9 +865,9 @@ fun EntryEditor(
             }
         },
 
-        containerColor = SurfaceDark,
-        titleContentColor = Color.White,
-        textContentColor = Color.White
+        containerColor = MaterialTheme.colorScheme.surface,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurface
     )
 }
 
