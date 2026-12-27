@@ -182,6 +182,59 @@ class SecureVault(context: Context) {
             .commit()
     }
 
+    fun changeMasterPassword(oldPassword: String, newPassword: String): String {
+        val entries = load(oldPassword.toCharArray())
+        val random = SecureRandom()
+        val newSalt = ByteArray(16).also { random.nextBytes(it) }
+        val dataNonce = ByteArray(12).also { random.nextBytes(it) }
+
+        val json = JSONArray()
+        entries.forEach {
+            json.put(
+                JSONObject()
+                    .put("id", it.id)
+                    .put("title", it.title)
+                    .put("username", it.username)
+                    .put("password", it.password)
+                    .put("website", it.website)
+            )
+        }
+
+        val dataCipher = Cipher.getInstance("AES/GCM/NoPadding")
+        dataCipher.init(
+            Cipher.ENCRYPT_MODE,
+            SecretKeySpec(deriveKey(newPassword.toCharArray(), newSalt), "AES"),
+            GCMParameterSpec(128, dataNonce)
+        )
+        val encryptedEntries = dataNonce + dataCipher.doFinal(json.toString().toByteArray(Charsets.UTF_8))
+
+        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        val rawCode = buildString {
+            repeat(16) { append(alphabet[random.nextInt(alphabet.length)]) }
+        }
+        val recoverySalt = ByteArray(16).also { random.nextBytes(it) }
+        val recoveryNonce = ByteArray(12).also { random.nextBytes(it) }
+        val recoveryCipher = Cipher.getInstance("AES/GCM/NoPadding")
+        recoveryCipher.init(
+            Cipher.ENCRYPT_MODE,
+            SecretKeySpec(deriveRecoveryKey(rawCode, recoverySalt), "AES"),
+            GCMParameterSpec(128, recoveryNonce)
+        )
+        val encryptedPassword = recoveryCipher.doFinal(newPassword.toByteArray(Charsets.UTF_8))
+
+        // Commit the new data key and its matching recovery record together.
+        check(
+            prefs.edit()
+                .putString("salt", encode(newSalt))
+                .putString("data", encode(encryptedEntries))
+                .putString("recovery_salt", encode(recoverySalt))
+                .putString("recovery_data", encode(recoveryNonce + encryptedPassword))
+                .commit()
+        ) { "ذخیره رمز جدید انجام نشد." }
+
+        return rawCode.chunked(4).joinToString("-")
+    }
+
     fun load(password: CharArray): List<VaultEntry> {
         val salt = decode(prefs.getString("salt", "")!!)
         val blob = decode(prefs.getString("data", "")!!)
@@ -349,7 +402,10 @@ fun VaultXApp() {
                         unlocked = true
                         error = ""
                     },
-                    onRecover = { code -> vault.recoverMasterPassword(code) }
+                    onRecover = { code -> vault.recoverMasterPassword(code) },
+                    onResetPassword = { oldPassword, newPassword ->
+                        vault.changeMasterPassword(oldPassword, newPassword)
+                    }
                 )
             } else {
                 VaultHome(
@@ -831,7 +887,8 @@ private fun LockScreen(
     onUnlock: (String) -> Unit,
     onCreateVault: (String) -> String,
     onCreated: (String) -> Unit,
-    onRecover: (String) -> String
+    onRecover: (String) -> String,
+    onResetPassword: (String, String) -> String
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -843,36 +900,25 @@ private fun LockScreen(
     var recoveryInput by remember { mutableStateOf("") }
     var showRecoveryInput by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var recoveredMasterPassword by remember { mutableStateOf("") }
+    var newMasterPassword by remember { mutableStateOf("") }
+    var confirmNewMasterPassword by remember { mutableStateOf("") }
+    var replacementRecoveryCode by remember { mutableStateOf("") }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-    ) {
-        VaultHeader(
-            colors = colors,
-            darkTheme = darkTheme,
-            onToggleTheme = onToggleTheme,
-            onLock = null
-        )
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        VaultHeader(colors = colors, darkTheme = darkTheme, onToggleTheme = onToggleTheme)
         Box(
-            Modifier
-                .fillMaxWidth()
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 24.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 24.dp),
             contentAlignment = Alignment.Center
         ) {
             Column(
-                Modifier
-                    .fillMaxWidth()
+                Modifier.fillMaxWidth()
                     .background(colors.surface, RoundedCornerShape(28.dp))
                     .padding(horizontal = 22.dp, vertical = 26.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Box(
-                    Modifier
-                        .size(76.dp)
-                        .background(colors.primarySoft, RoundedCornerShape(24.dp)),
+                    Modifier.size(76.dp).background(colors.primarySoft, RoundedCornerShape(24.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(Icons.Default.Shield, null, tint = colors.primary, modifier = Modifier.size(42.dp))
@@ -881,49 +927,120 @@ private fun LockScreen(
                 Text("VaultX", color = colors.text, fontSize = 27.sp, fontWeight = FontWeight.ExtraBold)
                 Spacer(Modifier.height(5.dp))
                 Text(
-                    if (exists) "برای ورود، رمز اصلی را وارد کن" else "برای گاوصندوق خود یک رمز اصلی بساز",
-                    color = colors.muted,
-                    fontSize = 13.sp
+                    when {
+                        recoveredMasterPassword.isNotBlank() -> "برای ادامه، رمز اصلی جدید تعیین کن"
+                        exists -> "برای ورود، رمز اصلی را وارد کن"
+                        else -> "برای گاوصندوق خود یک رمز اصلی بساز"
+                    },
+                    color = colors.muted, fontSize = 13.sp
                 )
                 Spacer(Modifier.height(24.dp))
 
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it; localError = "" },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("رمز اصلی") },
-                    singleLine = true,
-                    visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        IconButton(onClick = { visible = !visible }) {
-                            Icon(if (visible) Icons.Default.VisibilityOff else Icons.Default.Visibility, null)
+                if (recoveredMasterPassword.isNotBlank()) {
+                    if (replacementRecoveryCode.isBlank()) {
+                        Text(
+                            "بازیابی موفق بود. برای اینکه دفعات بعد بتوانی با رمز جدید وارد شوی، تعیین رمز جدید ضروری است.",
+                            color = colors.muted, fontSize = 13.sp,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        OutlinedTextField(
+                            value = newMasterPassword,
+                            onValueChange = { newMasterPassword = it; localError = "" },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("رمز اصلی جدید") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = vaultFieldColors(colors)
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = confirmNewMasterPassword,
+                            onValueChange = { confirmNewMasterPassword = it; localError = "" },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("تکرار رمز اصلی جدید") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = vaultFieldColors(colors)
+                        )
+                        if (localError.isNotBlank()) {
+                            Text(localError, color = colors.danger, fontSize = 12.sp,
+                                modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
                         }
-                    },
-                    shape = RoundedCornerShape(16.dp),
-                    colors = vaultFieldColors(colors)
-                )
-
-                if (!exists) {
-                    Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = confirmation,
-                        onValueChange = { confirmation = it; localError = "" },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("تکرار رمز اصلی") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = vaultFieldColors(colors)
-                    )
-                }
-
-                if (recoveryCode.isNotBlank()) {
-                    Spacer(Modifier.height(16.dp))
+                        Spacer(Modifier.height(16.dp))
+                        Button(
+                            onClick = {
+                                when {
+                                    newMasterPassword.length < 10 -> localError = "رمز جدید باید حداقل ۱۰ کاراکتر باشد."
+                                    newMasterPassword != confirmNewMasterPassword -> localError = "رمزهای جدید یکسان نیستند."
+                                    busy -> Unit
+                                    else -> {
+                                        busy = true
+                                        localError = ""
+                                        scope.launch {
+                                            try {
+                                                replacementRecoveryCode = withContext(Dispatchers.IO) {
+                                                    onResetPassword(recoveredMasterPassword, newMasterPassword)
+                                                }
+                                            } catch (e: Exception) {
+                                                localError = e.message ?: "تغییر رمز اصلی انجام نشد. دوباره تلاش کن."
+                                            } finally {
+                                                busy = false
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().height(54.dp),
+                            enabled = !busy,
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = colors.primary)
+                        ) {
+                            if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
+                            else Text("ثبت رمز جدید")
+                        }
+                    } else {
+                        Column(
+                            Modifier.fillMaxWidth()
+                                .background(colors.primarySoft, RoundedCornerShape(18.dp))
+                                .padding(14.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Key, null, tint = colors.primary)
+                                Spacer(Modifier.width(7.dp))
+                                Text("کد بازیابی جدید", color = colors.primary, fontWeight = FontWeight.Bold)
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = replacementRecoveryCode, onValueChange = {}, readOnly = true,
+                                singleLine = true, modifier = Modifier.fillMaxWidth(),
+                                trailingIcon = {
+                                    IconButton(onClick = { copyToClipboard(context, replacementRecoveryCode) }) {
+                                        Icon(Icons.Default.ContentCopy, "کپی کد بازیابی", tint = colors.primary)
+                                    }
+                                },
+                                colors = vaultFieldColors(colors)
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "کد قبلی دیگر معتبر نیست. کد جدید را در جای امن ذخیره کن؛ برای بازیابی‌های بعدی به آن نیاز داری.",
+                                color = colors.text, fontSize = 12.sp
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            Button(
+                                onClick = { onUnlock(newMasterPassword) },
+                                modifier = Modifier.fillMaxWidth().height(52.dp),
+                                shape = RoundedCornerShape(15.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = colors.primary)
+                            ) { Text("کد را ذخیره کردم؛ ورود به VaultX") }
+                        }
+                    }
+                } else if (recoveryCode.isNotBlank()) {
                     Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(colors.primarySoft, RoundedCornerShape(18.dp))
-                            .padding(14.dp)
+                        Modifier.fillMaxWidth()
+                            .background(colors.primarySoft, RoundedCornerShape(18.dp)).padding(14.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.Key, null, tint = colors.primary)
@@ -932,11 +1049,8 @@ private fun LockScreen(
                         }
                         Spacer(Modifier.height(8.dp))
                         OutlinedTextField(
-                            value = recoveryCode,
-                            onValueChange = {},
-                            readOnly = true,
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
+                            value = recoveryCode, onValueChange = {}, readOnly = true,
+                            singleLine = true, modifier = Modifier.fillMaxWidth(),
                             trailingIcon = {
                                 IconButton(onClick = { copyToClipboard(context, recoveryCode) }) {
                                     Icon(Icons.Default.ContentCopy, "کپی کد بازیابی", tint = colors.primary)
@@ -947,28 +1061,44 @@ private fun LockScreen(
                         Spacer(Modifier.height(7.dp))
                         Text(
                             "این کد را در جای امن ذخیره کن. اگر رمز اصلی را فراموش کنی، برای بازیابی دسترسی به آن نیاز داری. کد را در اختیار دیگران قرار نده.",
-                            color = colors.text,
-                            fontSize = 12.sp
+                            color = colors.text, fontSize = 12.sp
                         )
                         Spacer(Modifier.height(12.dp))
                         Button(
                             onClick = { onCreated(password) },
                             modifier = Modifier.fillMaxWidth().height(52.dp),
-                            enabled = !busy,
-                            shape = RoundedCornerShape(15.dp),
+                            enabled = !busy, shape = RoundedCornerShape(15.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = colors.primary)
-                        ) {
-                            Text("کد را ذخیره کردم؛ ورود به VaultX")
-                        }
+                        ) { Text("کد را ذخیره کردم؛ ورود به VaultX") }
                     }
                 } else {
-                    if (error.isNotBlank() || localError.isNotBlank()) {
-                        Text(
-                            error.ifBlank { localError },
-                            color = colors.danger,
-                            fontSize = 12.sp,
-                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it; localError = "" },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("رمز اصلی") }, singleLine = true,
+                        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { visible = !visible }) {
+                                Icon(if (visible) Icons.Default.VisibilityOff else Icons.Default.Visibility, null)
+                            }
+                        },
+                        shape = RoundedCornerShape(16.dp), colors = vaultFieldColors(colors)
+                    )
+                    if (!exists) {
+                        Spacer(Modifier.height(12.dp))
+                        OutlinedTextField(
+                            value = confirmation,
+                            onValueChange = { confirmation = it; localError = "" },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("تکرار رمز اصلی") }, singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            shape = RoundedCornerShape(16.dp), colors = vaultFieldColors(colors)
                         )
+                    }
+                    if (error.isNotBlank() || localError.isNotBlank()) {
+                        Text(error.ifBlank { localError }, color = colors.danger, fontSize = 12.sp,
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
                     }
                     Spacer(Modifier.height(18.dp))
                     Button(
@@ -983,30 +1113,21 @@ private fun LockScreen(
                                     localError = ""
                                     scope.launch {
                                         try {
-                                            recoveryCode = withContext(Dispatchers.IO) {
-                                                onCreateVault(password)
-                                            }
+                                            recoveryCode = withContext(Dispatchers.IO) { onCreateVault(password) }
                                         } catch (e: Exception) {
                                             localError = e.message ?: "ساخت کد بازیابی ناموفق بود."
-                                        } finally {
-                                            busy = false
-                                        }
+                                        } finally { busy = false }
                                     }
                                 }
                             }
                         },
                         modifier = Modifier.fillMaxWidth().height(54.dp),
-                        shape = RoundedCornerShape(16.dp),
-                        enabled = !busy,
+                        shape = RoundedCornerShape(16.dp), enabled = !busy,
                         colors = ButtonDefaults.buttonColors(containerColor = colors.primary)
                     ) {
-                        if (busy) {
-                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
-                        } else {
-                            Text(if (exists) "ورود به گاوصندوق" else "ساخت گاوصندوق", fontSize = 15.sp)
-                        }
+                        if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
+                        else Text(if (exists) "ورود به گاوصندوق" else "ساخت گاوصندوق", fontSize = 15.sp)
                     }
-
                     if (exists) {
                         TextButton(onClick = { showRecoveryInput = !showRecoveryInput }) {
                             Text("رمز اصلی را فراموش کرده‌ای؟ بازیابی با کد", color = colors.accent)
@@ -1016,10 +1137,8 @@ private fun LockScreen(
                                 value = recoveryInput,
                                 onValueChange = { recoveryInput = it.uppercase(); localError = "" },
                                 modifier = Modifier.fillMaxWidth(),
-                                label = { Text("کد بازیابی") },
-                                singleLine = true,
-                                shape = RoundedCornerShape(16.dp),
-                                colors = vaultFieldColors(colors)
+                                label = { Text("کد بازیابی") }, singleLine = true,
+                                shape = RoundedCornerShape(16.dp), colors = vaultFieldColors(colors)
                             )
                             Button(
                                 onClick = {
@@ -1028,31 +1147,22 @@ private fun LockScreen(
                                     localError = ""
                                     scope.launch {
                                         try {
-                                            val recovered = withContext(Dispatchers.IO) { onRecover(recoveryInput) }
-                                            onUnlock(recovered)
+                                            recoveredMasterPassword = withContext(Dispatchers.IO) { onRecover(recoveryInput) }
+                                            showRecoveryInput = false
+                                            password = ""
                                         } catch (_: Exception) {
                                             localError = "کد بازیابی اشتباه است یا برای این گاوصندوق ثبت نشده."
-                                        } finally {
-                                            busy = false
-                                        }
+                                        } finally { busy = false }
                                     }
                                 },
-                                modifier = Modifier.fillMaxWidth(),
-                                enabled = !busy,
+                                modifier = Modifier.fillMaxWidth(), enabled = !busy,
                                 colors = ButtonDefaults.buttonColors(containerColor = colors.accent)
-                            ) {
-                                Text("بازیابی و ورود")
-                            }
+                            ) { Text("تأیید کد بازیابی") }
                         }
                     }
                 }
-
                 Spacer(Modifier.height(17.dp))
-                Text(
-                    "اطلاعات رمزگذاری‌شده روی همین دستگاه ذخیره می‌شوند.",
-                    color = colors.muted,
-                    fontSize = 11.sp
-                )
+                Text("اطلاعات رمزگذاری‌شده روی همین دستگاه ذخیره می‌شوند.", color = colors.muted, fontSize = 11.sp)
             }
         }
     }
